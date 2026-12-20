@@ -1,0 +1,52 @@
+name: NightGram APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare source
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          FIREBASE_JSON: ${{ secrets.FIREBASE_JSON }}
+        run: |
+          python3 - <<'PY'
+          import os,json
+          s=os.environ.get("FIREBASE_JSON","")
+          if not s: raise SystemExit("FIREBASE_JSON is required")
+          d=json.loads(s)
+          packages={c["client_info"]["android_client_info"]["package_name"] for c in d["client"]}
+          if not {"org.nightx.nightgram","org.nightx.nightgram.beta"} <= packages:
+              raise SystemExit("Register both NightGram package IDs in Firebase")
+          PY
+          python3 tools/prepare.py
+          python3 tools/brand.py
+          printf '%s' "$FIREBASE_JSON" > upstream/TMessagesProj/google-services.json
+          printf '%s' "$FIREBASE_JSON" > upstream/TMessagesProj_App/google-services.json
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Build with ephemeral development key
+        working-directory: upstream
+        run: |
+          rm -f TMessagesProj/config/release.keystore
+          keytool -genkeypair -keystore TMessagesProj/config/release.keystore -storepass android -keypass android -alias androidkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=NightGram Development"
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatDebug --no-daemon --stacktrace
+      - name: Verify APK
+        run: |
+          apk=$(find upstream/TMessagesProj_App/build/outputs -name '*.apk' -print -quit)
+          test -n "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='org.nightx.nightgram.beta'"
+          echo "Local developer build only; no release publication."
