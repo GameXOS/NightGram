@@ -1,0 +1,26 @@
+name: NightGram source validation
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate and prepare pinned upstream
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          python3 -m py_compile tools/prepare.py
+          python3 tools/prepare.py
+      - name: Check package configuration
+        run: grep -qx 'APP_PACKAGE=org.nightx.nightgram' upstream/gradle.properties
+      - name: Report remaining build prerequisites
+        run: echo "Source validation only. Firebase configuration, original branding and signing are required before APK distribution."
